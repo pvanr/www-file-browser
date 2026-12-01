@@ -1,0 +1,452 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>File Server</title>
+
+<style>
+* { box-sizing: border-box; }
+
+body {
+    margin: 0;
+    padding: 40px 20px;
+    background: #111827;
+    color: #f9fafb;
+    font-family: system-ui, sans-serif;
+}
+
+.container { max-width: 1000px; margin: auto; }
+
+header { margin-bottom: 30px; }
+
+h1 { font-size: 30px; margin-bottom: 5px; }
+
+.subtitle, .meta { color: #9ca3af; }
+
+.toolbar {
+    display: flex;
+    gap: 12px;
+    margin-bottom: 20px;
+}
+
+input, select {
+    background: #1f2937;
+    border: 1px solid #374151;
+    color: white;
+    padding: 13px;
+    border-radius: 9px;
+    font-size: 14px;
+}
+
+input { flex: 1; min-width: 0; }
+
+button {
+    background: #2563eb;
+    color: white;
+    border: none;
+    padding: 10px 15px;
+    border-radius: 8px;
+    cursor: pointer;
+}
+
+.breadcrumbs {
+    padding: 14px;
+    background: #1f2937;
+    border: 1px solid #374151;
+    border-radius: 9px;
+    margin-bottom: 18px;
+}
+
+.breadcrumbs a {
+    color: #60a5fa;
+    text-decoration: none;
+    margin: 0 7px;
+}
+
+.file-list {
+    background: #1f2937;
+    border: 1px solid #374151;
+    border-radius: 12px;
+    overflow: hidden;
+}
+
+.file {
+    display: flex;
+    align-items: center;
+    gap: 15px;
+    padding: 15px 20px;
+    border-bottom: 1px solid #374151;
+}
+
+.file:last-child { border-bottom: none; }
+
+.file:hover { background: #273449; }
+
+.icon { font-size: 25px; width: 35px; }
+
+.info { flex: 1; min-width: 0; }
+
+.name {
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.meta { font-size: 13px; margin-top: 4px; }
+
+.download, .folder-link {
+    color: #60a5fa;
+    text-decoration: none;
+    cursor: pointer;
+}
+
+.download {
+    background: #2563eb;
+    color: white;
+    padding: 9px 13px;
+    border-radius: 7px;
+    white-space: nowrap;
+    font-size: 13px;
+}
+
+.download:hover { background: #1d4ed8; }
+
+.empty {
+    padding: 35px;
+    text-align: center;
+    color: #9ca3af;
+}
+
+.footer {
+    color: #9ca3af;
+    margin-top: 15px;
+    font-size: 13px;
+}
+
+@media(max-width: 550px) {
+    body { padding: 25px 12px; }
+    .file { padding: 13px; gap: 9px; }
+    .file-size { display: none; }
+    .download { padding: 8px; }
+}
+</style>
+</head>
+
+<body>
+<div class="container">
+
+<header>
+    <h1>📁 File Server</h1>
+    <div class="subtitle">Browse and download available files</div>
+</header>
+
+<div class="toolbar">
+    <input id="search" type="search" placeholder="Search files...">
+    <select id="sort">
+        <option value="name">Name (A → Z)</option>
+        <option value="name-desc">Name (Z → A)</option>
+        <option value="size">Size (smallest)</option>
+        <option value="date">Newest first</option>
+    </select>
+    <button id="refresh" title="Refresh">↻</button>
+</div>
+
+<div class="breadcrumbs" id="breadcrumbs"></div>
+
+<div class="file-list" id="files">
+    <div class="empty">Loading files...</div>
+</div>
+
+<div class="footer" id="footer"></div>
+
+</div>
+
+<script>
+const BASE = "/files/";
+
+const filesElement = document.getElementById("files");
+const searchElement = document.getElementById("search");
+const sortElement = document.getElementById("sort");
+const breadcrumbsElement = document.getElementById("breadcrumbs");
+const footerElement = document.getElementById("footer");
+
+let currentPath = "";
+let files = [];
+
+function formatSize(bytes) {
+    if (!Number.isFinite(bytes)) return "—";
+    if (bytes < 1024) return bytes + " B";
+
+    const units = ["KB", "MB", "GB", "TB"];
+    let size = bytes / 1024;
+    let unit = 0;
+
+    while (size >= 1024 && unit < units.length - 1) {
+        size /= 1024;
+        unit++;
+    }
+
+    return size.toFixed(1) + " " + units[unit];
+}
+
+function parseSize(value) {
+    const match = value.trim().match(
+        /^([\d.]+)\s*(B|KB|MB|GB|TB)$/i
+    );
+
+    if (!match) return 0;
+
+    const units = { B: 1, KB: 1024, MB: 1048576,
+                    GB: 1073741824, TB: 1099511627776 };
+
+    return Number(match[1]) * units[match[2].toUpperCase()];
+}
+
+function getIcon(name, directory) {
+    if (directory) return "📁";
+
+    const ext = name.split(".").pop().toLowerCase();
+
+    const icons = {
+        pdf: "📕",
+        zip: "📦", rar: "📦", "7z": "📦",
+        jpg: "🖼️", jpeg: "🖼️", png: "🖼️",
+        gif: "🖼️", webp: "🖼️",
+        mp4: "🎬", mkv: "🎬",
+        mp3: "🎵", flac: "🎵",
+        txt: "📄", docx: "📝",
+        xlsx: "📊"
+    };
+
+    return icons[ext] || "📄";
+}
+
+function makeElement(tag, className, text) {
+    const element = document.createElement(tag);
+    if (className) element.className = className;
+    if (text !== undefined) element.textContent = text;
+    return element;
+}
+
+function renderBreadcrumbs() {
+    breadcrumbsElement.replaceChildren();
+
+    const home = makeElement("a", "", "🏠 Home");
+    home.href = "#";
+    home.onclick = event => {
+        event.preventDefault();
+        navigate("");
+    };
+
+    breadcrumbsElement.append(home);
+
+    const parts = currentPath.split("/").filter(Boolean);
+
+    parts.forEach((part, index) => {
+        breadcrumbsElement.append(
+            document.createTextNode(" / ")
+        );
+
+        const link = makeElement(
+            "a", "", decodeURIComponent(part)
+        );
+
+        link.href = "#";
+
+        const path = parts.slice(0, index + 1).join("/") + "/";
+
+        link.onclick = event => {
+            event.preventDefault();
+            navigate(path);
+        };
+
+        breadcrumbsElement.append(link);
+    });
+}
+
+
+
+async function navigate(path) {
+    currentPath = path;
+    searchElement.value = "";
+
+    renderBreadcrumbs();
+
+    filesElement.innerHTML =
+        '<div class="empty">Loading files...</div>';
+
+    try {
+        const response = await fetch(BASE + path);
+
+        if (!response.ok) {
+            throw new Error("HTTP " + response.status);
+        }
+
+        const html = await response.text();
+
+        const doc = new DOMParser().parseFromString(
+            html, "text/html"
+        );
+
+        files = [];
+
+        const links = doc.querySelectorAll("a[href]");
+
+        links.forEach(link => {
+            const rawHref = link.getAttribute("href");
+
+            // Resolve relative links against the actual response URL
+            const url = new URL(rawHref, response.url);
+
+            // Only include entries inside /files/
+            if (!url.pathname.startsWith(BASE)) return;
+
+            // Ignore parent directory links
+            if (url.pathname === BASE) return;
+
+            const name = decodeURIComponent(
+                url.pathname.split("/").filter(Boolean).pop()
+            );
+
+            if (!name) return;
+
+            const directory = url.pathname.endsWith("/");
+
+            const metadata =
+                link.nextSibling?.textContent?.trim() || "";
+
+            const dateMatch = metadata.match(
+                /\d{2}-[A-Za-z]{3}-\d{4}\s+\d{2}:\d{2}/
+            );
+
+            const date = dateMatch ? dateMatch[0] : "";
+
+            let size = "—";
+
+            if (!directory) {
+                const remaining = date
+                    ? metadata.slice(metadata.indexOf(date) + date.length)
+                    : metadata;
+
+                size = remaining.trim().split(/\s+/)[0] || "—";
+            }
+
+            files.push({
+                name,
+                url: url.pathname,
+                directory,
+                size,
+                date
+            });
+        });
+
+        renderFiles();
+
+    } catch (error) {
+        console.error("Directory loading failed:", error);
+
+        filesElement.innerHTML =
+            '<div class="empty">Unable to load directory.</div>';
+    }
+}
+
+
+
+function renderFiles() {
+    const query = searchElement.value.toLowerCase();
+
+    const filtered = files.filter(file =>
+        file.name.toLowerCase().includes(query)
+    );
+
+    const sort = sortElement.value;
+
+    filtered.sort((a, b) => {
+        if (a.directory !== b.directory) {
+            return a.directory ? -1 : 1;
+        }
+
+        if (sort === "name-desc") {
+            return b.name.localeCompare(a.name);
+        }
+
+        if (sort === "size") {
+            return parseSize(a.size) - parseSize(b.size);
+        }
+
+        if (sort === "date") {
+            return new Date(b.date) - new Date(a.date);
+        }
+
+        return a.name.localeCompare(b.name);
+    });
+
+    filesElement.replaceChildren();
+
+    if (!filtered.length) {
+        filesElement.append(
+            makeElement("div", "empty", "No files found")
+        );
+        footerElement.textContent = "0 items";
+        return;
+    }
+
+    filtered.forEach(file => {
+        const row = makeElement("div", "file");
+
+        row.append(makeElement(
+            "div", "icon", getIcon(file.name, file.directory)
+        ));
+
+        const info = makeElement("div", "info");
+        info.append(makeElement("div", "name", file.name));
+
+        const meta = [
+            file.directory ? "Folder" : file.size,
+            file.date
+        ].filter(Boolean).join(" · ");
+
+        info.append(makeElement("div", "meta", meta));
+        row.append(info);
+
+        if (file.directory) {
+            const link = makeElement(
+                "a", "folder-link", "Open →"
+            );
+
+            link.href = "#";
+            link.onclick = event => {
+                event.preventDefault();
+                navigate(file.url.slice(BASE.length));
+            };
+
+            row.append(link);
+        } else {
+            const link = makeElement(
+                "a", "download", "Download ↓"
+            );
+
+            link.href = file.url;
+            link.setAttribute("download", "");
+            row.append(link);
+        }
+
+        filesElement.append(row);
+    });
+
+    footerElement.textContent =
+        `${filtered.length} item(s)`;
+}
+
+searchElement.addEventListener("input", renderFiles);
+sortElement.addEventListener("change", renderFiles);
+
+document.getElementById("refresh").onclick = () =>
+    navigate(currentPath);
+
+navigate("");
+</script>
+</body>
+</html>
+

@@ -1,0 +1,13 @@
+services:
+  www-file-browser:
+    image: nginx:alpine
+    container_name: www-file-browser
+    ports:
+      - "8084:80"
+    cap_add:
+      - NET_BIND_SERVICE
+    volumes:
+      - ./files:/files:ro
+      - ./index.html:/usr/share/nginx/html/index.html:ro
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    restart: unless-stopped
